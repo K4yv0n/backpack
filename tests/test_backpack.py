@@ -11,7 +11,7 @@ from unittest import mock
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path[:0] = [os.path.dirname(HERE), HERE]
-import carry  # noqa: E402
+import backpack  # noqa: E402
 import fake_s3  # noqa: E402
 
 
@@ -22,16 +22,16 @@ class Machine:
         assert self.run(*self.args)[0] == 0, self.out
 
     def run(self, *args):
-        os.environ["CARRY_HOME"] = self.home
+        os.environ["BACKPACK_HOME"] = self.home
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
-            code = carry.main(list(args))
+            code = backpack.main(list(args))
         self.out = out.getvalue()
         return code, self.out
 
     def sync(self, **kw):
-        os.environ["CARRY_HOME"] = self.home
-        return carry.Carry.load().sync(**kw)
+        os.environ["BACKPACK_HOME"] = self.home
+        return backpack.Backpack.load().sync(**kw)
 
     def path(self, rel):
         return os.path.join(self.root, rel)
@@ -110,7 +110,7 @@ class Shared:
         self.assertEqual(self.a.read("two.md"), "edited")
         trashed = [f for _, _, fs in os.walk(os.path.join(self.b.home, "trash")) for f in fs]
         self.assertEqual(trashed, ["one.md"])
-        self.assertTrue(any(carry.TRASH in n and n.endswith("one.md") for n in self.cloud_names()))
+        self.assertTrue(any(backpack.TRASH in n and n.endswith("one.md") for n in self.cloud_names()))
 
     def test_big_delete_waits(self):
         for n in range(25):
@@ -128,7 +128,7 @@ class Shared:
         self.a.write("keep.md", "keep")
         self.a.sync()
         self.wipe_cloud()
-        with self.assertRaises(carry.CarryError):
+        with self.assertRaises(backpack.BackpackError):
             self.a.sync()
         self.assertEqual(self.a.read("keep.md"), "keep")
 
@@ -136,7 +136,7 @@ class Shared:
         self.a.write("keep.md", "keep")
         self.a.sync()
         os.rename(self.a.root, self.a.root + "-moved")
-        with self.assertRaises(carry.CarryError):
+        with self.assertRaises(backpack.BackpackError):
             self.a.sync()
         self.assertTrue(any(n.endswith("keep.md") for n in self.cloud_names()))
 
@@ -171,21 +171,21 @@ class Shared:
         self.assertEqual(sorted(self.cloud_names()), before)
 
     def test_only_one_of_many_writers_wins(self):
-        os.environ["CARRY_HOME"] = self.a.home
-        store = carry.Carry.load().store
+        os.environ["BACKPACK_HOME"] = self.a.home
+        store = backpack.Backpack.load().store
         first = store.put("race.md", b"0", None)
-        with self.assertRaises(carry.Stale):
+        with self.assertRaises(backpack.Stale):
             store.put("race.md", b"9", None)
         store.put("race.md", b"1", first)
-        with self.assertRaises(carry.Stale):
+        with self.assertRaises(backpack.Stale):
             store.put("race.md", b"2", first)
-        with self.assertRaises(carry.Stale):
+        with self.assertRaises(backpack.Stale):
             store.delete("race.md", first)
 
 
 class FolderCloud(Shared, unittest.TestCase):
     def start(self):
-        self.cloud = os.path.join(self.base, "Dropbox", "Carry")
+        self.cloud = os.path.join(self.base, "Dropbox", "Backpack")
         os.makedirs(os.path.dirname(self.cloud))
         self.connect = ["connect", "folder", "--path", self.cloud]
 
@@ -222,7 +222,7 @@ class S3Cloud(Shared, unittest.TestCase):
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)
-        os.environ.update(CARRY_KEY="k", CARRY_SECRET="s")
+        os.environ.update(BACKPACK_KEY="k", BACKPACK_SECRET="s")
         self.connect = ["connect", "s3", "--bucket", "b", "--endpoint", f"http://127.0.0.1:{self.server.server_port}"]
 
     def cloud_names(self):
@@ -232,7 +232,7 @@ class S3Cloud(Shared, unittest.TestCase):
         self.server.files.clear()
 
     def test_unsafe_cloud_names_never_leave_the_folder(self):
-        for name in ("carry/../../evil.md", "carry//etc/evil.md", "carry/a\\..\\evil.md", "carry/x/../../../evil.md"):
+        for name in ("backpack/../../evil.md", "backpack//etc/evil.md", "backpack/a\\..\\evil.md", "backpack/x/../../../evil.md"):
             self.server.files[name] = b"evil"
         report = self.a.sync()
         self.assertEqual(len(report["held"]), 4)
@@ -242,20 +242,20 @@ class S3Cloud(Shared, unittest.TestCase):
         outside = os.path.join(self.base, "outside")
         os.makedirs(outside)
         os.symlink(outside, self.a.path("trap"))
-        self.server.files["carry/trap/evil.md"] = b"evil"
-        with self.assertRaises(carry.CarryError):
+        self.server.files["backpack/trap/evil.md"] = b"evil"
+        with self.assertRaises(backpack.BackpackError):
             self.a.sync()
         self.assertEqual(os.listdir(outside), [])
 
     def test_twenty_writers_at_once(self):
         if not self.conditional:
             self.skipTest("this cloud can't lock overwrites")
-        os.environ["CARRY_HOME"] = self.a.home
-        store, wins = carry.Carry.load().store, []
+        os.environ["BACKPACK_HOME"] = self.a.home
+        store, wins = backpack.Backpack.load().store, []
         tag = store.put("race.md", b"start", None)
 
         def attempt(n):
-            with contextlib.suppress(carry.Stale):
+            with contextlib.suppress(backpack.Stale):
                 store.put("race.md", str(n).encode(), tag)
                 wins.append(n)
         threads = [threading.Thread(target=attempt, args=(n,)) for n in range(20)]
@@ -275,8 +275,8 @@ class S3WithoutLocks(S3Cloud):
 
 class Pieces(unittest.TestCase):
     def test_signature_matches_amazons_published_example(self):
-        empty = carry.sha(b"")
-        header = carry.sign_v4(
+        empty = backpack.sha(b"")
+        header = backpack.sign_v4(
             "GET", "examplebucket.s3.amazonaws.com", "/test.txt", {},
             {"Range": "bytes=0-9", "x-amz-content-sha256": empty, "x-amz-date": "20130524T000000Z"}, empty,
             "AKIA" + "IOSFODNN7EXAMPLE", "wJalrXUtnFEMI/K7MDENG" + "/bPxRfiCYEXAMPLEKEY", "us-east-1", "20130524T000000Z")
@@ -286,20 +286,20 @@ class Pieces(unittest.TestCase):
         with tempfile.TemporaryDirectory() as base:
             base = os.path.realpath(base)
             os.makedirs(os.path.join(base, "cloud"))
-            machine = Machine(base, "m", ["connect", "folder", "--path", os.path.join(base, "cloud", "Carry")])
+            machine = Machine(base, "m", ["connect", "folder", "--path", os.path.join(base, "cloud", "Backpack")])
             machine.write("memory/me.md", "likes short answers")
             machine.write("skills/demo/SKILL.md", "demo")
 
             def ask(*calls):
                 lines = [json.dumps({"jsonrpc": "2.0", "id": i, "method": m, "params": p}) for i, (m, p) in enumerate(calls)]
-                done = subprocess.run([sys.executable, carry.__file__, "mcp"], input="\n".join(lines) + "\n",
-                                      capture_output=True, text=True, env={**os.environ, "CARRY_HOME": machine.home})
+                done = subprocess.run([sys.executable, backpack.__file__, "mcp"], input="\n".join(lines) + "\n",
+                                      capture_output=True, text=True, env={**os.environ, "BACKPACK_HOME": machine.home})
                 return [json.loads(line) for line in done.stdout.splitlines()]
 
             def use(name, **args):
                 result = ask(("tools/call", {"name": name, "arguments": args}))[0]["result"]
                 return result["content"][0]["text"], result["isError"]
-            self.assertEqual(ask(("initialize", {}))[0]["result"]["serverInfo"]["name"], "carry")
+            self.assertEqual(ask(("initialize", {}))[0]["result"]["serverInfo"]["name"], "backpack")
             text, _ = use("read_file", path="memory/me.md")
             version = text.split("\n")[0].split(": ")[1]
             self.assertFalse(use("write_file", path="memory/me.md", text="v2", version=version)[1])

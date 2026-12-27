@@ -6,6 +6,6 @@ dist/
 .venv/
 .DS_Store
 .env*
-.carry/
+.backpack/
 config.json
 state.json

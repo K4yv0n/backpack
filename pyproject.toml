@@ -3,7 +3,7 @@ requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "agent-carry"
+name = "agent-backpack"
 version = "0.1.0"
 description = "One folder for all your AI agents, kept in a cloud you already own."
 readme = "README.md"
@@ -11,7 +11,7 @@ requires-python = ">=3.9"
 authors = [{ name = "Kayvon Jafarzadeh" }]
 
 [project.scripts]
-carry = "carry:main"
+backpack = "backpack:main"
 
 [tool.setuptools]
-py-modules = ["carry"]
+py-modules = ["backpack"]

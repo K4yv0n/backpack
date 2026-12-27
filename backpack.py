@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Carry: one folder for all your AI agents, kept in a cloud you already own.
+"""Backpack: one folder for all your AI agents, kept in a cloud you already own.
 
 Plain files on your disk, plain files in your cloud. Python 3.9+, no dependencies.
 """
@@ -26,8 +26,8 @@ import xml.etree.ElementTree as ElementTree
 from concurrent.futures import ThreadPoolExecutor
 
 VERSION = "0.1.0"
-MARKER = "carry-store.txt"  # not a dotfile, because some desktop apps skip those
-TRASH = ".carry-trash"
+MARKER = "backpack-store.txt"  # not a dotfile, because some desktop apps skip those
+TRASH = ".backpack-trash"
 MAX_BYTES = 100 * 1024 * 1024
 WORKERS = 16
 HOLD_DELETES_OVER = 20
@@ -42,7 +42,7 @@ SECRET_TEXT = re.compile(
     rb"|\bgithub_pat_[A-Za-z0-9_]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}|\bntn_[A-Za-z0-9]{30,}")
 
 
-class CarryError(Exception):
+class BackpackError(Exception):
     """Something the person can fix. Shown without a traceback."""
 
 
@@ -55,12 +55,12 @@ def sha(data):
 
 
 def home():
-    return os.path.expanduser(os.environ.get("CARRY_HOME", "~/.carry"))
+    return os.path.expanduser(os.environ.get("BACKPACK_HOME", "~/.backpack"))
 
 
 def write_atomic(path, data, mode=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    temp = os.path.join(os.path.dirname(path), ".carry-tmp-" + uuid.uuid4().hex)
+    temp = os.path.join(os.path.dirname(path), ".backpack-tmp-" + uuid.uuid4().hex)
     try:
         flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
         with os.fdopen(os.open(temp, flags, 0o666 if mode is None else mode), "wb") as handle:
@@ -78,7 +78,7 @@ def write_atomic(path, data, mode=None):
 def ignored(rel):
     parts = rel.split("/")
     return (any(p in IGNORED_DIRS for p in parts[:-1]) or parts[-1] in IGNORED_FILES
-            or parts[-1].startswith(".carry-tmp-"))
+            or parts[-1].startswith(".backpack-tmp-"))
 
 
 def safe_rel(rel):
@@ -198,13 +198,13 @@ class S3Store:
         self.conf = conf
         url = urllib.parse.urlsplit(conf["endpoint"])
         if url.scheme != "https" and url.hostname not in ("127.0.0.1", "localhost"):
-            raise CarryError("The cloud address has to start with https://")
+            raise BackpackError("The cloud address has to start with https://")
         self.secure, self.host = url.scheme == "https", url.netloc
-        self.prefix = conf.get("prefix", "carry").strip("/") + "/"
-        self.key = os.environ.get("CARRY_KEY") or conf.get("key")
-        self.secret = os.environ.get("CARRY_SECRET") or conf.get("secret")
+        self.prefix = conf.get("prefix", "backpack").strip("/") + "/"
+        self.key = os.environ.get("BACKPACK_KEY") or conf.get("key")
+        self.secret = os.environ.get("BACKPACK_SECRET") or conf.get("secret")
         if not self.key or not self.secret:
-            raise CarryError("No access key found. Run carry setup again, or set CARRY_KEY and CARRY_SECRET.")
+            raise BackpackError("No access key found. Run backpack setup again, or set BACKPACK_KEY and BACKPACK_SECRET.")
         self.idle = []  # open connections, reused across files and rounds
 
     def _request(self, method, name, query=None, body=b"", headers=None, ok=(200, 204)):
@@ -233,7 +233,7 @@ class S3Store:
                 connection.close()
                 self.idle.clear()  # the others are probably dead too, for example after sleep
                 if attempt == 4:
-                    raise CarryError(f"Can't reach {self.host}: {error}")
+                    raise BackpackError(f"Can't reach {self.host}: {error}")
                 time.sleep(0.3 * 2 ** attempt)
                 continue
             if reply.status in (429, 500, 502, 503, 504) and attempt < 4:
@@ -246,7 +246,7 @@ class S3Store:
             if reply.status == 404 and name:
                 raise FileNotFoundError(name)
             code = re.search(rb"<Code>([^<]+)</Code>", data)
-            raise CarryError(f"{self.host} said {reply.status} {code.group(1).decode() if code else ''}".strip())
+            raise BackpackError(f"{self.host} said {reply.status} {code.group(1).decode() if code else ''}".strip())
 
     def list(self):
         found, token = {}, None
@@ -331,7 +331,7 @@ def stamp():
     return datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
 
 
-class Carry:
+class Backpack:
     def __init__(self, conf, store=None):
         self.conf, self.root = conf, os.path.realpath(os.path.expanduser(conf["root"]))
         self.store = store or open_store(conf["store"])
@@ -344,12 +344,12 @@ class Carry:
             with open(os.path.join(home(), "config.json"), encoding="utf-8") as handle:
                 return cls(json.load(handle))
         except FileNotFoundError:
-            raise CarryError("Nothing is connected yet. Start with: carry setup")
+            raise BackpackError("Nothing is connected yet. Start with: backpack setup")
 
     def path(self, rel):
         path = os.path.join(self.root, *rel.split("/"))
         if os.path.commonpath([self.root, os.path.realpath(os.path.dirname(path))]) != self.root:
-            raise CarryError(f"{rel} points outside the folder")
+            raise BackpackError(f"{rel} points outside the folder")
         return path
 
     def fingerprint(self):
@@ -421,8 +421,8 @@ class Carry:
         report["held"] = {}
         # An unplugged or signed-out cloud looks empty. Without this check, empty would read as "delete everything".
         if self.store.read_marker() != self.conf["store_id"]:
-            raise CarryError("Your cloud folder isn't there or isn't the one you connected. Nothing was changed. "
-                             "If the cloud is signed in and working, run carry setup again.")
+            raise BackpackError("Your cloud folder isn't there or isn't the one you connected. Nothing was changed. "
+                             "If the cloud is signed in and working, run backpack setup again.")
         try:
             with open(self.state_path, encoding="utf-8") as handle:
                 state = json.load(handle)
@@ -432,7 +432,7 @@ class Carry:
             state = {"store_id": self.conf["store_id"], "root": self.root, "files": {}}
         if not os.path.isdir(self.root):
             if state["files"]:
-                raise CarryError(f"{self.root} is missing. Nothing was changed.")
+                raise BackpackError(f"{self.root} is missing. Nothing was changed.")
             os.makedirs(self.root)
         base = state["files"]
         local, held = self.scan()
@@ -494,7 +494,7 @@ class Carry:
             except Stale:
                 with guard:
                     report["retry"].append(rel)
-            except (CarryError, OSError) as error:
+            except (BackpackError, OSError) as error:
                 with guard:
                     failure.append(f"{rel}: {error}")
 
@@ -504,7 +504,7 @@ class Carry:
         finally:
             write_atomic(self.state_path, json.dumps(state, ensure_ascii=False).encode())
         if failure:
-            raise CarryError(f"{len(failure)} file(s) didn't sync. First one: {failure[0]}")
+            raise BackpackError(f"{len(failure)} file(s) didn't sync. First one: {failure[0]}")
         return report
 
     def _upload(self, rel, expect):
@@ -566,7 +566,7 @@ class Carry:
     def latest_handoff(self):
         found = sorted(f for f in glob.glob(os.path.join(self.root, "handoffs", "*.md")) if ".conflict-" not in f)
         if not found:
-            raise CarryError("No handoffs yet.")
+            raise BackpackError("No handoffs yet.")
         with open(found[-1], encoding="utf-8") as handle:
             return os.path.relpath(found[-1], self.root), handle.read()
 
@@ -592,37 +592,37 @@ TOOLS = [
 ]
 
 
-def call_tool(carry, name, args):
+def call_tool(backpack, name, args):
     def rel_arg():
         rel = args["path"].strip()
         if not safe_rel(rel):
-            raise CarryError("That path isn't allowed")
+            raise BackpackError("That path isn't allowed")
         return rel
     if name == "list_files":
         folder = args.get("folder", "").strip("/")
-        return "\n".join(sorted(r for r in carry.scan()[0] if not folder or r.startswith(folder + "/"))) or "No files."
+        return "\n".join(sorted(r for r in backpack.scan()[0] if not folder or r.startswith(folder + "/"))) or "No files."
     if name == "read_file":
         rel = rel_arg()
-        if rel not in carry.scan()[0]:
-            raise CarryError("No shared file at that path")
-        with open(carry.path(rel), "rb") as handle:
+        if rel not in backpack.scan()[0]:
+            raise BackpackError("No shared file at that path")
+        with open(backpack.path(rel), "rb") as handle:
             data = handle.read()
         return f"version: {sha(data)}\n\n{data.decode('utf-8', 'replace')}"
     if name == "write_file":
         rel, data = rel_arg(), args["text"].encode()
         if secret_reason(rel, data):
-            raise CarryError("Refused: that " + secret_reason(rel, data))
+            raise BackpackError("Refused: that " + secret_reason(rel, data))
         with open(os.path.join(home(), "lock"), "w") as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
-            if os.path.islink(carry.path(rel)) or carry.local_hash(rel) != (args.get("version") or None):
-                raise CarryError("Refused: this file exists or changed since you read it. Read it again first.")
-            write_atomic(carry.path(rel), data)
-        carry.sync()
+            if os.path.islink(backpack.path(rel)) or backpack.local_hash(rel) != (args.get("version") or None):
+                raise BackpackError("Refused: this file exists or changed since you read it. Read it again first.")
+            write_atomic(backpack.path(rel), data)
+        backpack.sync()
         return f"Saved. version: {sha(data)}"
     if name == "search":
         needle, hits = args["text"].lower(), []
-        for rel in sorted(carry.scan()[0]):
-            with open(carry.path(rel), "rb") as handle:
+        for rel in sorted(backpack.scan()[0]):
+            with open(backpack.path(rel), "rb") as handle:
                 data = handle.read()
             if b"\0" in data[:4096]:
                 continue
@@ -634,18 +634,18 @@ def call_tool(carry, name, args):
         return "\n".join(hits) or "Nothing found."
     if name == "handoff":
         if secret_reason("handoff.md", (args["title"] + args["body"]).encode()):
-            raise CarryError("Refused: that has something that looks like a key")
-        rel = carry.handoff(args["title"], args["body"])
-        carry.sync()
+            raise BackpackError("Refused: that has something that looks like a key")
+        rel = backpack.handoff(args["title"], args["body"])
+        backpack.sync()
         return f"Saved {rel}"
     if name == "pickup":
-        carry.sync()
-        rel, text = carry.latest_handoff()
+        backpack.sync()
+        rel, text = backpack.latest_handoff()
         return f"{rel}\n\n{text}"
-    raise CarryError(f"No tool called {name}")
+    raise BackpackError(f"No tool called {name}")
 
 
-def serve_mcp(carry):
+def serve_mcp(backpack):
     for line in sys.stdin:
         try:
             message = json.loads(line)
@@ -656,17 +656,17 @@ def serve_mcp(carry):
         method, params, reply = message.get("method"), message.get("params") or {}, {"jsonrpc": "2.0", "id": message["id"]}
         if method == "initialize":
             reply["result"] = {"protocolVersion": params.get("protocolVersion", "2025-06-18"),
-                               "capabilities": {"tools": {}}, "serverInfo": {"name": "carry", "version": VERSION}}
+                               "capabilities": {"tools": {}}, "serverInfo": {"name": "backpack", "version": VERSION}}
         elif method == "ping":
             reply["result"] = {}
         elif method == "tools/list":
             reply["result"] = {"tools": TOOLS}
         elif method == "tools/call":
             try:
-                text, bad = call_tool(carry, params.get("name"), params.get("arguments") or {}), False
+                text, bad = call_tool(backpack, params.get("name"), params.get("arguments") or {}), False
             except KeyError as error:
                 text, bad = f"Missing {error}", True
-            except (CarryError, OSError) as error:
+            except (BackpackError, OSError) as error:
                 text, bad = str(error), True
             reply["result"] = {"content": [{"type": "text", "text": text}], "isError": bad}
         else:
@@ -701,45 +701,45 @@ def store_conf(args):
     if args.cloud in DESKTOP or args.cloud == "folder":
         if args.cloud == "folder":
             if not args.path:
-                raise CarryError("Add --path with the cloud folder to use")
+                raise BackpackError("Add --path with the cloud folder to use")
             spot = os.path.expanduser(args.path)
         else:
             found = desktop_folders(args.cloud)
             if not found:
-                raise CarryError(f"Can't find a {args.cloud} folder here. Install its app, or use: folder --path")
+                raise BackpackError(f"Can't find a {args.cloud} folder here. Install its app, or use: folder --path")
             if len(found) > 1:
-                raise CarryError("Found more than one. Pick one with folder --path:\n  " + "\n  ".join(found))
-            spot = os.path.join(found[0], "Carry")
+                raise BackpackError("Found more than one. Pick one with folder --path:\n  " + "\n  ".join(found))
+            spot = os.path.join(found[0], "Backpack")
         if not os.path.isdir(os.path.dirname(os.path.abspath(spot))):
-            raise CarryError(f"{os.path.dirname(spot)} doesn't exist")
+            raise BackpackError(f"{os.path.dirname(spot)} doesn't exist")
         return {"type": "folder", "path": os.path.abspath(spot)}
     endpoints = {"r2": "https://{account}.r2.cloudflarestorage.com", "s3": "https://s3.{region}.amazonaws.com",
                  "b2": "https://s3.{region}.backblazeb2.com", "tigris": "https://t3.storage.dev"}
     region = args.region or {"s3": "us-east-1"}.get(args.cloud, "auto")
     if not args.bucket:
-        raise CarryError("Add --bucket")
+        raise BackpackError("Add --bucket")
     if args.cloud == "r2" and not (args.account or args.endpoint):
-        raise CarryError("Add --account with your Cloudflare account ID")
+        raise BackpackError("Add --account with your Cloudflare account ID")
     if args.cloud == "b2" and not args.region:
-        raise CarryError("Add --region, for example us-west-004")
+        raise BackpackError("Add --region, for example us-west-004")
     endpoint = args.endpoint or endpoints[args.cloud].format(account=args.account, region=region)
     conf = {"type": "s3", "endpoint": endpoint, "bucket": args.bucket, "region": region, "prefix": args.prefix}
-    if not os.environ.get("CARRY_KEY"):
+    if not os.environ.get("BACKPACK_KEY"):
         conf["key"] = input("Access key ID: ").strip()
         conf["secret"] = getpass.getpass("Secret access key (hidden): ").strip()
     return conf
 
 
 def check(store):
-    """Proves a real cloud does what Carry needs. Leaves nothing behind."""
-    rel, good = f"carry-check-{uuid.uuid4().hex[:8]}.md", True
+    """Proves a real cloud does what Backpack needs. Leaves nothing behind."""
+    rel, good = f"backpack-check-{uuid.uuid4().hex[:8]}.md", True
 
     def step(label, action):
         nonlocal good
         begin = time.time()
         try:
             result = action()
-        except (CarryError, OSError) as error:
+        except (BackpackError, OSError) as error:
             result, label = False, f"{label} ({error})"
         except Stale:
             result, label = False, f"{label} (the file changed by itself)"
@@ -763,7 +763,7 @@ def check(store):
         step("read the new version", lambda: store.get(rel)[0] == b"two\n")
         step("clean up", lambda: store.erase(rel) or rel not in store.list())
     if isinstance(store, FolderStore):
-        print("  Your cloud's own app does the uploading. Open the Carry folder on your phone or on the\n"
+        print("  Your cloud's own app does the uploading. Open the Backpack folder on your phone or on the\n"
               "  cloud's website and make sure AGENTS.md is there.")
     return good
 
@@ -796,7 +796,7 @@ def ask(question, default=None):
     try:
         answer = input(f"{question}{f' [{default}]' if default else ''}: ").strip()
     except EOFError:
-        raise CarryError("Setup needs you to answer questions. Run carry setup in your own terminal.")
+        raise BackpackError("Setup needs you to answer questions. Run backpack setup in your own terminal.")
     return answer or default or ask(question)
 
 
@@ -808,7 +808,7 @@ def setup(args):
     print(f"  {len(CHOICES) + 1}. Something else (any synced folder, or any S3 storage)\n")
     picked = ask("Number")
     if not picked.isdigit() or not 1 <= int(picked) <= len(CHOICES) + 1:
-        raise CarryError(f"Pick a number from 1 to {len(CHOICES) + 1}")
+        raise BackpackError(f"Pick a number from 1 to {len(CHOICES) + 1}")
     if int(picked) > len(CHOICES):
         where = ask("A folder path, or an https:// address")
         if where.startswith("http"):
@@ -828,29 +828,29 @@ def setup(args):
         else:
             found = desktop_folders(args.cloud)
             if not found:
-                raise CarryError(f"Install the {label} desktop app and sign in, then run carry setup again.")
+                raise BackpackError(f"Install the {label} desktop app and sign in, then run backpack setup again.")
             if len(found) > 1:
                 print()
                 for number, spot in enumerate(found, 1):
                     print(f"  {number}. {spot}")
                 choice = ask("Which account")
                 if not choice.isdigit() or not 1 <= int(choice) <= len(found):
-                    raise CarryError("Pick one of those numbers")
+                    raise BackpackError("Pick one of those numbers")
                 found = [found[int(choice) - 1]]
-            args.cloud, args.path = "folder", os.path.join(found[0], "Carry")
+            args.cloud, args.path = "folder", os.path.join(found[0], "Backpack")
     args.folder = ask("Your shared folder on this computer", args.folder)
     connect(args)
     print("\nChecking your cloud:")
-    if not check(Carry.load().store):
-        raise CarryError("Your cloud is connected, but a check failed. Don't rely on it yet.")
+    if not check(Backpack.load().store):
+        raise BackpackError("Your cloud is connected, but a check failed. Don't rely on it yet.")
     print("""
 You're set. Next:
-  carry link                              share your skills with Claude Code and Codex
-  carry watch                             keep syncing while it runs
-  claude mcp add carry -- carry mcp       let Claude Code use it directly
-  codex mcp add carry -- carry mcp        let Codex use it directly
+  backpack link                              share your skills with Claude Code and Codex
+  backpack watch                             keep syncing while it runs
+  claude mcp add backpack -- backpack mcp       let Claude Code use it directly
+  codex mcp add backpack -- backpack mcp        let Codex use it directly
 
-On your other computer, install Carry, run carry setup and pick the same cloud.""")
+On your other computer, install Backpack, run backpack setup and pick the same cloud.""")
 
 
 def connect(args):
@@ -859,7 +859,7 @@ def connect(args):
     if conf["type"] == "folder":
         there = os.path.realpath(conf["path"])
         if os.path.commonpath([root, there]) in (root, there):
-            raise CarryError("The shared folder and the cloud folder can't be inside each other")
+            raise BackpackError("The shared folder and the cloud folder can't be inside each other")
     store = open_store(conf)
     conf["safe_writes"] = store.probe()
     store_id = store.read_marker()
@@ -873,13 +873,13 @@ def connect(args):
                  json.dumps({"root": root, "store": conf, "store_id": store_id}, indent=2).encode(), 0o600)
     for name in ("memory", "skills", "handoffs"):
         os.makedirs(os.path.join(root, name), exist_ok=True)
-    carry = Carry.load()
+    backpack = Backpack.load()
     if not joined and not os.path.exists(os.path.join(root, "AGENTS.md")):
         write_atomic(os.path.join(root, "AGENTS.md"), GUIDE.encode())
     print(f"{'Joined' if joined else 'Connected'}. Your shared folder is {root}")
     if not conf["safe_writes"]:
         print("Heads up: this cloud doesn't lock overwrites, so two saves in the same second can still clash.")
-    show(carry.sync())
+    show(backpack.sync())
 
 
 def show(report, quiet=False):
@@ -891,28 +891,28 @@ def show(report, quiet=False):
         for rel, reason in sorted(report["held"].items()):
             print(f"  held back: {rel} {reason}")
     if report["waiting"]:
-        print(f"  {len(report['waiting'])} deletes are waiting. If you meant it: carry sync --confirm-deletes")
+        print(f"  {len(report['waiting'])} deletes are waiting. If you meant it: backpack sync --confirm-deletes")
 
 
-def watch(carry, every):
-    print(f"Watching {carry.root}. Stop with Ctrl+C.")
+def watch(backpack, every):
+    print(f"Watching {backpack.root}. Stop with Ctrl+C.")
     last_mark, last_sync = None, 0.0
     while True:
-        mark = carry.fingerprint()
+        mark = backpack.fingerprint()
         if mark != last_mark or time.time() - last_sync >= every:
             time.sleep(0.5)
-            if carry.fingerprint() == mark:
+            if backpack.fingerprint() == mark:
                 try:
-                    show(carry.sync(), quiet=True)
-                except CarryError as error:
+                    show(backpack.sync(), quiet=True)
+                except BackpackError as error:
                     print(time.strftime("%H:%M:%S"), error)
-                last_mark, last_sync = carry.fingerprint(), time.time()
+                last_mark, last_sync = backpack.fingerprint(), time.time()
         time.sleep(1)
 
 
-def link(carry):
+def link(backpack):
     """Makes every shared skill show up in Claude Code and Codex. Never replaces anything."""
-    for skill in sorted(glob.glob(os.path.join(carry.root, "skills", "*", "SKILL.md"))):
+    for skill in sorted(glob.glob(os.path.join(backpack.root, "skills", "*", "SKILL.md"))):
         source = os.path.dirname(skill)
         for agent in ("~/.claude", "~/.codex"):
             if not os.path.isdir(os.path.expanduser(agent)):
@@ -926,21 +926,21 @@ def link(carry):
                 os.symlink(source, target)
                 print(f"linked: {target}")
     print(f"\nAdd this line to ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md:\n\n"
-          f"Shared context lives in {carry.root}. Read {carry.root}/AGENTS.md at the start of real work.")
+          f"Shared context lives in {backpack.root}. Read {backpack.root}/AGENTS.md at the start of real work.")
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(prog="carry", description="One folder for all your AI agents, in a cloud you own.")
+    parser = argparse.ArgumentParser(prog="backpack", description="One folder for all your AI agents, in a cloud you own.")
     parser.add_argument("--version", action="version", version=VERSION)
     commands = parser.add_subparsers(dest="command", required=True)
     ste = commands.add_parser("setup", help="start here: pick your cloud and get it working")
     con = commands.add_parser("connect", help="connect a cloud without the questions")
     con.add_argument("cloud", choices=["r2", "s3", "b2", "tigris", *DESKTOP, "folder"])
     for part in (ste, con):
-        part.add_argument("--folder", default="~/carry", help="your shared folder (default ~/carry)")
+        part.add_argument("--folder", default="~/backpack", help="your shared folder (default ~/backpack)")
         for flag in ("bucket", "account", "region", "endpoint", "path"):
             part.add_argument("--" + flag)
-        part.add_argument("--prefix", default="carry")
+        part.add_argument("--prefix", default="backpack")
     commands.add_parser("check", help="test that your cloud works")
     syn = commands.add_parser("sync", help="sync once")
     syn.add_argument("--confirm-deletes", action="store_true")
@@ -956,26 +956,26 @@ def main(argv=None):
         if args.command in ("connect", "setup"):
             (connect if args.command == "connect" else setup)(args)
             return 0
-        carry = Carry.load()
+        backpack = Backpack.load()
         if args.command == "sync":
-            show(carry.sync(args.confirm_deletes))
+            show(backpack.sync(args.confirm_deletes))
         elif args.command == "watch":
-            watch(carry, max(args.every, 2))
+            watch(backpack, max(args.every, 2))
         elif args.command == "link":
-            link(carry)
+            link(backpack)
         elif args.command == "check":
             print("Checking your cloud:")
-            return 0 if check(carry.store) else 1
+            return 0 if check(backpack.store) else 1
         elif args.command == "handoff":
-            print("Saved", carry.handoff(args.title, sys.stdin.read()))
-            show(carry.sync())
+            print("Saved", backpack.handoff(args.title, sys.stdin.read()))
+            show(backpack.sync())
         elif args.command == "pickup":
-            carry.sync()
-            print("\n\n".join(carry.latest_handoff()))
+            backpack.sync()
+            print("\n\n".join(backpack.latest_handoff()))
         elif args.command == "mcp":
-            serve_mcp(carry)
-    except (CarryError, OSError) as error:
-        print(f"carry: {error}", file=sys.stderr)
+            serve_mcp(backpack)
+    except (BackpackError, OSError) as error:
+        print(f"backpack: {error}", file=sys.stderr)
         return 1
     except KeyboardInterrupt:
         pass
