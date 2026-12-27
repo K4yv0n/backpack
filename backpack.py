@@ -845,10 +845,10 @@ def setup(args):
         raise BackpackError("Your cloud is connected, but a check failed. Don't rely on it yet.")
     print("""
 You're set. Next:
-  backpack link                              share your skills with Claude Code and Codex
-  backpack watch                             keep syncing while it runs
-  claude mcp add backpack -- backpack mcp       let Claude Code use it directly
-  codex mcp add backpack -- backpack mcp        let Codex use it directly
+  backpack link                             share your skills with Claude Code and Codex
+  backpack watch                            keep syncing while it runs
+  claude mcp add backpack -- backpack mcp   let Claude Code use it directly
+  codex mcp add backpack -- backpack mcp    let Codex use it directly
 
 On your other computer, install Backpack, run backpack setup and pick the same cloud.""")
 
